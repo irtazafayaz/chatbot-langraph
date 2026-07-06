@@ -1,0 +1,29 @@
+import os
+from dotenv import load_dotenv
+from dataclasses import dataclass
+
+@dataclass
+class ChatbotConfig:
+    groq_api_key: str
+    github_token: str
+    model: str = "llama-3.3-70b-versatile"
+    temperature: float = 0.7
+    max_tokens: int = 512
+    
+    def __post_init__(self):        
+        if not self.groq_api_key:
+            raise ValueError("GROQ_API_KEY is not set in the environment variables.")
+        if not self.github_token:
+            raise ValueError("GITHUB_PERSONAL_ACCESS_TOKEN is not set in the environment variables.")
+
+def load_config() -> ChatbotConfig:
+    load_dotenv()
+    groq_api_key = os.getenv("GROQ_API_KEY")
+    github_token = os.getenv("GITHUB_PERSONAL_ACCESS_TOKEN")
+    return ChatbotConfig(
+        groq_api_key=groq_api_key,
+        github_token=github_token,
+        model=os.getenv("GROQ_API_MODEL", "llama-3.3-70b-versatile"),
+        temperature=float(os.getenv("GROQ_API_TEMPERATURE", 0.7)),
+        max_tokens=int(os.getenv("GROQ_API_MAX_TOKENS", 512))
+    )
