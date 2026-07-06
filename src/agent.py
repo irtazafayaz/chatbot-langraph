@@ -3,10 +3,12 @@ import asyncio
 import aiosqlite
 from src.config import ChatbotConfig
 from langchain_groq import ChatGroq
+from langchain_cerebras import ChatCerebras
 
 from typing import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, trim_messages
+from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
@@ -21,6 +23,7 @@ SYSTEM_PROMPT = SystemMessage(content=(
 from langgraph.prebuilt import ToolNode, tools_condition
 from src.tools import calculator
 from src.mcp_client import load_github_tools
+from src.rag import search_document, set_active_thread
 from src.logger import logger
 
 def _run_async_gen_sync(loop, agen):
@@ -43,16 +46,10 @@ class ChatbotAgent:
         logger.info(f"Initializing ChatbotAgent | thread_id={thread_id} | model={config.model}")
         self.config = config
         github_tools = load_github_tools(self.config.github_token)
-        self.tools = [calculator] + github_tools
+        self.tools = [calculator, search_document] + github_tools
         logger.info(f"Loaded {len(self.tools)} total tools: {[t.name for t in self.tools]}")
 
-        self.llm = ChatGroq(
-            model=self.config.model,
-            groq_api_key=self.config.groq_api_key,
-            temperature=self.config.temperature,
-            max_tokens=self.config.max_tokens
-        )
-        self.llm = self.llm.bind_tools(self.tools)
+        self.llm = self._build_llm_with_fallback()
 
         conn = sqlite3.connect("conversations.db", check_same_thread=False)
         self._loop = asyncio.new_event_loop()
@@ -73,6 +70,7 @@ class ChatbotAgent:
 
     def chat(self, prompt: str) -> str:
         logger.info(f"chat() called | thread={self.thread_id} | prompt={prompt!r}")
+        set_active_thread(self.thread_id)
         config = {
             "configurable": {"thread_id": self.thread_id},
             "run_name": "chatbot-response",
@@ -94,6 +92,7 @@ class ChatbotAgent:
 
     def stream_chat(self, prompt: str):
         logger.info(f"stream_chat() called | thread={self.thread_id} | prompt={prompt!r}")
+        set_active_thread(self.thread_id)
         config = {
             "configurable": {"thread_id": self.thread_id},
             "run_name": "chatbot-stream",
@@ -125,15 +124,55 @@ class ChatbotAgent:
         state = self._loop.run_until_complete(self.graph.aget_state(config))
         history = []
         for message in state.values.get("messages", []):
-            role = "user" if isinstance(message, HumanMessage) else "assistant"
-            history.append({"role": role, "content": message.content})
+            if isinstance(message, HumanMessage):
+                history.append({"role": "user", "content": message.content})
+            elif isinstance(message, AIMessage) and message.content:
+                # Skip AIMessages that only carry tool_calls with no visible text,
+                # and skip ToolMessages entirely - they're internal plumbing, not chat turns.
+                history.append({"role": "assistant", "content": message.content})
         logger.debug(f"Retrieved {len(history)} messages from history")
         return history
 
+    def _build_llm_with_fallback(self):
+        """Primary LLM is Groq; if it errors (e.g. rate limit), fall back to Cerebras.
+
+        Uses LangChain's Runnable.with_fallbacks() so retry logic lives in one
+        place instead of being duplicated around every call site.
+        """
+        primary = ChatGroq(
+            model=self.config.model,
+            groq_api_key=self.config.groq_api_key,
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_tokens,
+        ).bind_tools(self.tools)
+
+        fallback = ChatCerebras(
+            model=self.config.cerebras_model,
+            api_key=self.config.cerebras_api_key,
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_tokens,
+        ).bind_tools(self.tools)
+
+        return primary.with_fallbacks(
+            [fallback],
+            exception_key="fallback_reason",
+        )
+
     def call_llm(self, state: ChatState) -> ChatState:
         logger.debug(f"call_llm invoked | messages_count={len(state['messages'])}")
-        messages = [SYSTEM_PROMPT] + state["messages"]
+        trimmed = trim_messages(
+            state["messages"],
+            max_tokens=4000,
+            token_counter=count_tokens_approximately,
+            strategy="last",
+            start_on="human",
+            include_system=False,
+        )
+        logger.debug(f"Trimmed to {len(trimmed)} messages before sending to LLM")
+        messages = [SYSTEM_PROMPT] + trimmed
         response = self.llm.invoke(messages)
+        provider = (response.response_metadata or {}).get("model_name", "unknown")
+        logger.debug(f"Response served by model={provider}")
         if getattr(response, "tool_calls", None):
             logger.info(f"LLM requested tool call(s): {[tc['name'] for tc in response.tool_calls]}")
         else:
@@ -152,6 +191,10 @@ class ChatbotAgent:
         threads = self._loop.run_until_complete(_collect())
         logger.debug(f"Found {len(threads)} threads")
         return threads
+
+    def delete_thread(self, thread_id: str) -> None:
+        logger.info(f"Deleting thread={thread_id}")
+        self._loop.run_until_complete(self.graph.checkpointer.adelete_thread(thread_id))
 
     async def _create_checkpointer(self):
         logger.debug("Creating AsyncSqliteSaver checkpointer")

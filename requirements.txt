@@ -1,8 +1,15 @@
 langgraph
 langgraph-checkpoint-sqlite
 langchain-groq
+langchain-cerebras
 langchain-core
 langchain-mcp-adapters
+langchain-community
+langchain-chroma
+langchain-huggingface
+sentence-transformers
+pypdf
+chromadb
 aiosqlite
 python-dotenv
 streamlit
