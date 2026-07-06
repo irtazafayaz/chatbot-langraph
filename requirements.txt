@@ -1,5 +1,8 @@
 langgraph
+langgraph-checkpoint-sqlite
 langchain-groq
 langchain-core
+langchain-mcp-adapters
+aiosqlite
 python-dotenv
 streamlit
