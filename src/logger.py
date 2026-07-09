@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 
 def setup_logger(name: str = "chatbot") -> logging.Logger:
@@ -6,7 +7,8 @@ def setup_logger(name: str = "chatbot") -> logging.Logger:
     if logger.handlers:
         return logger  # avoid duplicate handlers on Streamlit reload
 
-    logger.setLevel(logging.DEBUG)
+    level_name = os.getenv("LOG_LEVEL", "INFO").upper()
+    logger.setLevel(getattr(logging, level_name, logging.INFO))
 
     handler = logging.StreamHandler(sys.stdout)
     formatter = logging.Formatter(

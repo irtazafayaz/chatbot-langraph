@@ -1,12 +1,9 @@
-import sqlite3
 import asyncio
 import aiosqlite
 from src.config import ChatbotConfig
-from langchain_groq import ChatGroq
-from langchain_cerebras import ChatCerebras
 
 from typing import TypedDict, Annotated
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import StateGraph, START
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, trim_messages
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -16,9 +13,9 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 from src.tools import calculator
 from src.mcp_client import load_github_tools
-from src.rag import search_document, set_active_thread
+from src.rag import search_document, set_active_thread, delete_vectorstore
 from src.logger import logger
-from src.model_providers import get_llm, get_embeddings
+from src.model_providers import get_llm
 
 SYSTEM_PROMPT = SystemMessage(content=(
     "You are a helpful assistant with access to tools for math calculations and GitHub lookups. "
@@ -38,23 +35,39 @@ def _run_async_gen_sync(loop, agen):
     except Exception:
         logger.exception("Error while draining async generator")
         raise
-        
+
 class ChatState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
 
-class ChatbotAgent:
-    def __init__(self, config: ChatbotConfig, thread_id: str = "thread_1"):
-        logger.info(f"Initializing ChatbotAgent | thread_id={thread_id} | model={config.model}")
+
+class _SharedEngine:
+    """Holds everything expensive to build (LLM clients, GitHub MCP/Docker tools,
+    the compiled graph, the checkpointer connection, and the event loop that runs
+    them). One instance is shared by every thread that uses the same config, so
+    opening a new chat thread doesn't spin up a new Docker container or leak a
+    new event loop / sqlite connection.
+    """
+
+    _instances: dict = {}
+
+    def __init__(self, config: ChatbotConfig):
         self.config = config
-        github_tools = load_github_tools(self.config.github_token)
+        logger.info(f"Initializing shared chatbot engine | model={config.model}")
+
+        github_tools = load_github_tools(config.github_token)
         self.tools = [calculator, search_document] + github_tools
         logger.info(f"Loaded {len(self.tools)} total tools: {[t.name for t in self.tools]}")
 
-        self.llm = self._build_llm_with_fallback()
+        self.llm = get_llm(
+            tools=self.tools,
+            model=config.model,
+            cerebras_model=config.cerebras_model,
+            temperature=config.temperature,
+            max_tokens=config.max_tokens,
+        )
 
-        conn = sqlite3.connect("conversations.db", check_same_thread=False)
-        self._loop = asyncio.new_event_loop()
-        memory = self._loop.run_until_complete(self._create_checkpointer())
+        self.loop = asyncio.new_event_loop()
+        checkpointer = self.loop.run_until_complete(self._create_checkpointer())
 
         graph = StateGraph(ChatState)
         graph.add_node("chatbot", self.call_llm)
@@ -64,10 +77,55 @@ class ChatbotAgent:
         graph.add_conditional_edges("chatbot", tools_condition)
         graph.add_edge("tools", "chatbot")
 
-        self.graph = graph.compile(checkpointer=memory)
+        self.graph = graph.compile(checkpointer=checkpointer)
         logger.debug("Graph structure:\n" + self.graph.get_graph().draw_ascii())
+        logger.info("Shared chatbot engine initialized successfully")
+
+    @classmethod
+    def get(cls, config: ChatbotConfig) -> "_SharedEngine":
+        key = (config.github_token, config.model, config.cerebras_model, config.temperature, config.max_tokens)
+        if key not in cls._instances:
+            cls._instances[key] = cls(config)
+        return cls._instances[key]
+
+    async def _create_checkpointer(self):
+        logger.debug("Creating AsyncSqliteSaver checkpointer")
+        conn = await aiosqlite.connect("conversations.db")
+        return AsyncSqliteSaver(conn)
+
+    def call_llm(self, state: ChatState) -> ChatState:
+        logger.debug(f"call_llm invoked | messages_count={len(state['messages'])}")
+        trimmed = trim_messages(
+            state["messages"],
+            max_tokens=self.config.context_window_tokens,
+            token_counter=count_tokens_approximately,
+            strategy="last",
+            start_on="human",
+            include_system=False,
+        )
+        logger.debug(f"Trimmed to {len(trimmed)} messages before sending to LLM")
+        messages = [SYSTEM_PROMPT] + trimmed
+        response = self.llm.invoke(messages)
+        provider = (response.response_metadata or {}).get("model_name", "unknown")
+        logger.debug(f"Response served by model={provider}")
+        if getattr(response, "tool_calls", None):
+            logger.info(f"LLM requested tool call(s): {[tc['name'] for tc in response.tool_calls]}")
+        else:
+            logger.debug("LLM returned a direct response (no tool calls)")
+        return {"messages": [response]}
+
+
+class ChatbotAgent:
+    def __init__(self, config: ChatbotConfig, thread_id: str = "thread_1"):
+        self.config = config
         self.thread_id = thread_id
-        logger.info("ChatbotAgent initialized successfully")
+        engine = _SharedEngine.get(config)
+        self._engine = engine
+        self._loop = engine.loop
+        self.graph = engine.graph
+        self.tools = engine.tools
+        self.llm = engine.llm
+        logger.info(f"ChatbotAgent ready | thread_id={thread_id} | model={config.model}")
 
     def chat(self, prompt: str) -> str:
         logger.info(f"chat() called | thread={self.thread_id} | prompt={prompt!r}")
@@ -118,7 +176,7 @@ class ChatbotAgent:
         except Exception:
             logger.exception("stream_chat() failed")
             raise
-        
+
     def get_conversation_history(self):
         logger.debug(f"get_conversation_history() called | thread={self.thread_id}")
         config = {"configurable": {"thread_id": self.thread_id}}
@@ -133,35 +191,6 @@ class ChatbotAgent:
                 history.append({"role": "assistant", "content": message.content})
         logger.debug(f"Retrieved {len(history)} messages from history")
         return history
-
-    def _build_llm_with_fallback(self):
-        """Primary LLM is Groq; if it errors (e.g. rate limit), fall back to Cerebras.
-
-        Uses LangChain's Runnable.with_fallbacks() so retry logic lives in one
-        place instead of being duplicated around every call site.
-        """
-        return get_llm(tools=self.tools, model=self.config.model, temperature=self.config.temperature, max_tokens=self.config.max_tokens)
-
-    def call_llm(self, state: ChatState) -> ChatState:
-        logger.debug(f"call_llm invoked | messages_count={len(state['messages'])}")
-        trimmed = trim_messages(
-            state["messages"],
-            max_tokens=4000,
-            token_counter=count_tokens_approximately,
-            strategy="last",
-            start_on="human",
-            include_system=False,
-        )
-        logger.debug(f"Trimmed to {len(trimmed)} messages before sending to LLM")
-        messages = [SYSTEM_PROMPT] + trimmed
-        response = self.llm.invoke(messages)
-        provider = (response.response_metadata or {}).get("model_name", "unknown")
-        logger.debug(f"Response served by model={provider}")
-        if getattr(response, "tool_calls", None):
-            logger.info(f"LLM requested tool call(s): {[tc['name'] for tc in response.tool_calls]}")
-        else:
-            logger.debug("LLM returned a direct response (no tool calls)")
-        return {"messages": [response]}
 
     def get_all_threads(self) -> list:
         logger.debug("get_all_threads() called")
@@ -179,9 +208,4 @@ class ChatbotAgent:
     def delete_thread(self, thread_id: str) -> None:
         logger.info(f"Deleting thread={thread_id}")
         self._loop.run_until_complete(self.graph.checkpointer.adelete_thread(thread_id))
-
-    async def _create_checkpointer(self):
-        logger.debug("Creating AsyncSqliteSaver checkpointer")
-        conn = await aiosqlite.connect("conversations.db")
-        return AsyncSqliteSaver(conn)
-           
+        delete_vectorstore(thread_id)

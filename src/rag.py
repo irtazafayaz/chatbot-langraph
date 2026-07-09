@@ -1,5 +1,6 @@
 import tempfile
 import os
+import shutil
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -33,17 +34,31 @@ def load_and_split(upload_file) -> list:
     finally:
         os.remove(tmp_file_path)
         
+_vectorstore_cache: dict[str, Chroma] = {}
+
+
 def build_vectorstore(chunks: list, thread_id: str) -> Chroma:
     """Build and persist a vector store from document chunks, scoped to a thread."""
     persist_dir = f"./chroma_db/{thread_id}"
     logger.info(f"Building vector store for thread={thread_id}")
     vector_store = Chroma.from_documents(chunks, embeddings, persist_directory=persist_dir)
+    _vectorstore_cache[thread_id] = vector_store
     logger.info("Vector store built successfully.")
     return vector_store
 
 def load_vectorstore(thread_id: str) -> Chroma:
+    if thread_id not in _vectorstore_cache:
+        persist_dir = f"./chroma_db/{thread_id}"
+        _vectorstore_cache[thread_id] = Chroma(persist_directory=persist_dir, embedding_function=embeddings)
+    return _vectorstore_cache[thread_id]
+
+def delete_vectorstore(thread_id: str) -> None:
+    """Drop a thread's cached vector store and remove its on-disk persistence directory."""
+    _vectorstore_cache.pop(thread_id, None)
     persist_dir = f"./chroma_db/{thread_id}"
-    return Chroma(persist_directory=persist_dir, embedding_function=embeddings)
+    if os.path.isdir(persist_dir):
+        shutil.rmtree(persist_dir, ignore_errors=True)
+        logger.info(f"Removed vector store directory for thread={thread_id}")
 
 
 _active_thread_id = {"value": None}

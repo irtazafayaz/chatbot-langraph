@@ -11,14 +11,14 @@ class ChatbotConfig:
     cerebras_model: str = "llama-3.3-70b"
     temperature: float = 0.7
     max_tokens: int = 512
+    context_window_tokens: int = 4000
 
     def __post_init__(self):
         if not self.groq_api_key:
             raise ValueError("GROQ_API_KEY is not set in the environment variables.")
         if not self.github_token:
             raise ValueError("GITHUB_PERSONAL_ACCESS_TOKEN is not set in the environment variables.")
-        if not self.cerebras_api_key:
-            raise ValueError("CEREBRAS_API_KEY is not set in the environment variables.")
+        # cerebras_api_key is optional: when unset, the Cerebras fallback is simply skipped.
 
 def load_config() -> ChatbotConfig:
     load_dotenv()
@@ -32,5 +32,6 @@ def load_config() -> ChatbotConfig:
         model=os.getenv("GROQ_API_MODEL", "llama-3.3-70b-versatile"),
         cerebras_model=os.getenv("CEREBRAS_MODEL", "llama-3.3-70b"),
         temperature=float(os.getenv("GROQ_API_TEMPERATURE", 0.7)),
-        max_tokens=int(os.getenv("GROQ_API_MAX_TOKENS", 512))
+        max_tokens=int(os.getenv("GROQ_API_MAX_TOKENS", 512)),
+        context_window_tokens=int(os.getenv("CONTEXT_WINDOW_TOKENS", 4000)),
     )
