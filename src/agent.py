@@ -13,18 +13,19 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 
+from langgraph.prebuilt import ToolNode, tools_condition
+from src.tools import calculator
+from src.mcp_client import load_github_tools
+from src.rag import search_document, set_active_thread
+from src.logger import logger
+from src.model_providers import get_llm, get_embeddings
+
 SYSTEM_PROMPT = SystemMessage(content=(
     "You are a helpful assistant with access to tools for math calculations and GitHub lookups. "
     "Only call a tool when the user's request clearly requires it (e.g. asking about a repository, "
     "a GitHub user, commits, issues, code search, or a math expression). "
     "For greetings, small talk, or general questions, respond directly without calling any tool."
 ))
-
-from langgraph.prebuilt import ToolNode, tools_condition
-from src.tools import calculator
-from src.mcp_client import load_github_tools
-from src.rag import search_document, set_active_thread
-from src.logger import logger
 
 def _run_async_gen_sync(loop, agen):
     try:
@@ -139,24 +140,7 @@ class ChatbotAgent:
         Uses LangChain's Runnable.with_fallbacks() so retry logic lives in one
         place instead of being duplicated around every call site.
         """
-        primary = ChatGroq(
-            model=self.config.model,
-            groq_api_key=self.config.groq_api_key,
-            temperature=self.config.temperature,
-            max_tokens=self.config.max_tokens,
-        ).bind_tools(self.tools)
-
-        fallback = ChatCerebras(
-            model=self.config.cerebras_model,
-            api_key=self.config.cerebras_api_key,
-            temperature=self.config.temperature,
-            max_tokens=self.config.max_tokens,
-        ).bind_tools(self.tools)
-
-        return primary.with_fallbacks(
-            [fallback],
-            exception_key="fallback_reason",
-        )
+        return get_llm(tools=self.tools, model=self.config.model, temperature=self.config.temperature, max_tokens=self.config.max_tokens)
 
     def call_llm(self, state: ChatState) -> ChatState:
         logger.debug(f"call_llm invoked | messages_count={len(state['messages'])}")

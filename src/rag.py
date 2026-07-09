@@ -6,8 +6,9 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.tools import tool
 from src.logger import logger
+from src.model_providers import get_embeddings
 
-embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+embeddings = get_embeddings()
 
 def load_and_split(upload_file) -> list:
     """Load and split a document into chunks."""
