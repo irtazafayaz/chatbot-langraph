@@ -28,9 +28,9 @@ DOC_QA_SYSTEM_PROMPT = SystemMessage(content=(
 def build_chat_agent(config: ChatbotConfig, thread_id: str) -> ChatbotAgent:
     github_tools = load_github_tools(config.github_token)
     tools = [calculator] + github_tools
-    return ChatbotAgent(config, tools, CHAT_SYSTEM_PROMPT, thread_id)
+    return ChatbotAgent(config, tools, CHAT_SYSTEM_PROMPT, "chat", thread_id)
 
 
 def build_doc_qa_agent(config: ChatbotConfig, thread_id: str) -> ChatbotAgent:
     tools = [search_document]
-    return ChatbotAgent(config, tools, DOC_QA_SYSTEM_PROMPT, thread_id)
+    return ChatbotAgent(config, tools, DOC_QA_SYSTEM_PROMPT, "docqa", thread_id)

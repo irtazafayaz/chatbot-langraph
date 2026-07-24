@@ -42,11 +42,12 @@ class _SharedEngine:
 
     _instances: dict = {}
 
-    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage):
+    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage, namespace: str):
         self.config = config
         self.tools = tools
         self.system_prompt = system_prompt
-        logger.info(f"Initializing shared chatbot engine | model={config.model} | tools={[t.name for t in tools]}")
+        self.namespace = namespace
+        logger.info(f"Initializing shared chatbot engine | model={config.model} | namespace={namespace} | tools={[t.name for t in tools]}")
 
         self.llm = get_llm(
             tools=self.tools,
@@ -72,16 +73,17 @@ class _SharedEngine:
         logger.info("Shared chatbot engine initialized successfully")
 
     @classmethod
-    def get(cls, config: ChatbotConfig, tools: list, system_prompt: SystemMessage) -> "_SharedEngine":
+    def get(cls, config: ChatbotConfig, tools: list, system_prompt: SystemMessage, namespace: str) -> "_SharedEngine":
         tool_key = tuple(sorted(t.name for t in tools))
-        key = (config.github_token, config.model, config.cerebras_model, config.temperature, config.max_tokens, tool_key)
+        key = (config.github_token, config.model, config.cerebras_model, config.temperature, config.max_tokens, namespace, tool_key)
         if key not in cls._instances:
-            cls._instances[key] = cls(config, tools, system_prompt)
+            cls._instances[key] = cls(config, tools, system_prompt, namespace)
         return cls._instances[key]
 
     async def _create_checkpointer(self):
-        logger.debug("Creating AsyncSqliteSaver checkpointer")
-        conn = await aiosqlite.connect("conversations.db")
+        db_path = f"conversations_{self.namespace}.db"
+        logger.debug(f"Creating AsyncSqliteSaver checkpointer at {db_path}")
+        conn = await aiosqlite.connect(db_path)
         return AsyncSqliteSaver(conn)
 
     def call_llm(self, state: ChatState) -> ChatState:
@@ -114,10 +116,10 @@ class _SharedEngine:
 
 
 class ChatbotAgent:
-    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage, thread_id: str = "thread_1"):
+    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage, namespace: str, thread_id: str = "thread_1"):
         self.config = config
         self.thread_id = thread_id
-        engine = _SharedEngine.get(config, tools, system_prompt)
+        engine = _SharedEngine.get(config, tools, system_prompt, namespace)
         self._engine = engine
         self._loop = engine.loop
         self.graph = engine.graph
