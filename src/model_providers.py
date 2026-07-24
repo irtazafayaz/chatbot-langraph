@@ -2,12 +2,27 @@ import os
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_cerebras import ChatCerebras
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_huggingface import HuggingFaceEmbeddings
 from src.logger import logger
 
 load_dotenv()
 
 _embeddings_cache: dict[str, HuggingFaceEmbeddings] = {}
+
+
+class _ProviderCallLogger(BaseCallbackHandler):
+    """Logs per-provider failures so RunnableWithFallbacks - which only re-raises
+    the first error when every provider fails - doesn't silently hide whether
+    the fallback was even attempted or why it also failed.
+    """
+
+    def __init__(self, label: str):
+        self.label = label
+
+    def on_llm_error(self, error, **kwargs):
+        logger.warning(f"{self.label} call failed: {error!r}")
+
 
 def get_llm(tools=None, model=None, cerebras_model=None, temperature=None, max_tokens=None):
 
@@ -19,7 +34,10 @@ def get_llm(tools=None, model=None, cerebras_model=None, temperature=None, max_t
     temperature = temperature if temperature is not None else os.getenv("GROQ_API_TEMPERATURE", 0.7)
     max_tokens = max_tokens or int(os.getenv("GROQ_API_MAX_TOKENS", 512))
 
-    primary_model = ChatGroq(model=model, groq_api_key=groq_api_key, temperature=temperature, max_tokens=max_tokens)
+    primary_model = ChatGroq(
+        model=model, groq_api_key=groq_api_key, temperature=temperature, max_tokens=max_tokens,
+        callbacks=[_ProviderCallLogger(f"Primary Groq model '{model}'")],
+    )
 
     if tools:
         primary_model = primary_model.bind_tools(tools)
@@ -29,8 +47,11 @@ def get_llm(tools=None, model=None, cerebras_model=None, temperature=None, max_t
         logger.warning("CEREBRAS_API_KEY not set - running without a fallback model.")
         return primary_model
 
-    cerebras_model = cerebras_model or os.getenv("CEREBRAS_MODEL", "llama-3.3-70b")
-    fallback_model = ChatCerebras(model=cerebras_model, api_key=cerebras_api_key, temperature=temperature, max_tokens=max_tokens)
+    cerebras_model = cerebras_model or os.getenv("CEREBRAS_MODEL", "gpt-oss-120b")
+    fallback_model = ChatCerebras(
+        model=cerebras_model, api_key=cerebras_api_key, temperature=temperature, max_tokens=max_tokens,
+        callbacks=[_ProviderCallLogger(f"Fallback Cerebras model '{cerebras_model}'")],
+    )
 
     if tools:
         fallback_model = fallback_model.bind_tools(tools)

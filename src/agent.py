@@ -21,7 +21,13 @@ SYSTEM_PROMPT = SystemMessage(content=(
     "You are a helpful assistant with access to tools for math calculations and GitHub lookups. "
     "Only call a tool when the user's request clearly requires it (e.g. asking about a repository, "
     "a GitHub user, commits, issues, code search, or a math expression). "
-    "For greetings, small talk, or general questions, respond directly without calling any tool."
+    "For greetings, small talk, or general questions, respond directly without calling any tool.\n\n"
+    "When using search_repositories to find a specific user's or org's repositories, the query string "
+    "must include a 'user:<username>' or 'org:<name>' qualifier (e.g. 'user:octocat') - a bare username "
+    "will not match by owner and will incorrectly return zero results. Use the separate 'sort' and 'order' "
+    "parameters for sorting; never put sort instructions inside the query string, and only use 'asc' or "
+    "'desc' for 'order'. If a search returns no results, don't assume the entity has none of that item - "
+    "double check the query syntax before reporting a negative result."
 ))
 
 def _run_async_gen_sync(loop, agen):

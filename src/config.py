@@ -8,7 +8,7 @@ class ChatbotConfig:
     github_token: str
     cerebras_api_key: str
     model: str = "llama-3.3-70b-versatile"
-    cerebras_model: str = "llama-3.3-70b"
+    cerebras_model: str = "gpt-oss-120b"
     temperature: float = 0.7
     max_tokens: int = 512
     context_window_tokens: int = 4000
@@ -30,7 +30,7 @@ def load_config() -> ChatbotConfig:
         github_token=github_token,
         cerebras_api_key=cerebras_api_key,
         model=os.getenv("GROQ_API_MODEL", "llama-3.3-70b-versatile"),
-        cerebras_model=os.getenv("CEREBRAS_MODEL", "llama-3.3-70b"),
+        cerebras_model=os.getenv("CEREBRAS_MODEL", "gpt-oss-120b"),
         temperature=float(os.getenv("GROQ_API_TEMPERATURE", 0.7)),
         max_tokens=int(os.getenv("GROQ_API_MAX_TOKENS", 512)),
         context_window_tokens=int(os.getenv("CONTEXT_WINDOW_TOKENS", 4000)),
