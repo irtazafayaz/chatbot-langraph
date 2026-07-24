@@ -1416,3 +1416,11 @@ Use the project's Browser tool with the existing `.claude/launch.json` config na
 - [ ] **Step 6: Take a screenshot of each page as proof, then report results to the user**
 
 No commit needed for this task (verification only) unless issues are found and fixed, in which case commit those fixes with a message describing what was wrong.
+
+---
+
+## Addendum (discovered during Task 5 review): thread storage isolation
+
+Task 5's task reviewer flagged, and the controller confirmed, a gap this plan's original design missed: `_SharedEngine._create_checkpointer` (Task 1) connects to a single hardcoded `"conversations.db"` file regardless of tool set, and `get_all_threads()` lists every thread in that shared file with no filtering. Since Chat and Document Q&A are separate `_SharedEngine` instances (correctly, per Task 1's tool-set cache key) but would share this one file, Chat's sidebar would show Document Q&A's threads and vice versa, and opening a thread from the wrong page would continue that conversation under the wrong tool set.
+
+**Fix (applied as Task 1b, between Task 5 and Task 6):** `ChatbotAgent`/`_SharedEngine` gained a required `namespace: str` parameter (positioned after `system_prompt`, before `thread_id`), used to pick a namespaced sqlite filename (`conversations_{namespace}.db`) and folded into the engine cache key. `agent_factory.py`'s `build_chat_agent`/`build_doc_qa_agent` absorb this internally (`namespace="chat"` / `namespace="docqa"`) — their own public signatures are unchanged, so no page file (Task 5, or the not-yet-built Tasks 6-8) needed any change. See `.superpowers/sdd/task-1b-brief.md` in the implementation worktree for the exact diff.
