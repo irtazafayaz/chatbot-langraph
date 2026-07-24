@@ -11,24 +11,10 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 
 from langgraph.prebuilt import ToolNode, tools_condition
-from src.tools import calculator
-from src.mcp_client import load_github_tools
-from src.rag import search_document, set_active_thread, delete_vectorstore
+from src.rag import set_active_thread, delete_vectorstore
 from src.logger import logger
 from src.model_providers import get_llm
 
-SYSTEM_PROMPT = SystemMessage(content=(
-    "You are a helpful assistant with access to tools for math calculations and GitHub lookups. "
-    "Only call a tool when the user's request clearly requires it (e.g. asking about a repository, "
-    "a GitHub user, commits, issues, code search, or a math expression). "
-    "For greetings, small talk, or general questions, respond directly without calling any tool.\n\n"
-    "When using search_repositories to find a specific user's or org's repositories, the query string "
-    "must include a 'user:<username>' or 'org:<name>' qualifier (e.g. 'user:octocat') - a bare username "
-    "will not match by owner and will incorrectly return zero results. Use the separate 'sort' and 'order' "
-    "parameters for sorting; never put sort instructions inside the query string, and only use 'asc' or "
-    "'desc' for 'order'. If a search returns no results, don't assume the entity has none of that item - "
-    "double check the query syntax before reporting a negative result."
-))
 
 def _run_async_gen_sync(loop, agen):
     try:
@@ -47,22 +33,20 @@ class ChatState(TypedDict):
 
 
 class _SharedEngine:
-    """Holds everything expensive to build (LLM clients, GitHub MCP/Docker tools,
-    the compiled graph, the checkpointer connection, and the event loop that runs
-    them). One instance is shared by every thread that uses the same config, so
-    opening a new chat thread doesn't spin up a new Docker container or leak a
-    new event loop / sqlite connection.
+    """Holds everything expensive to build (LLM clients, the compiled graph, the
+    checkpointer connection, and the event loop that runs them). One instance is
+    shared by every thread that uses the same config and tool set, so opening a
+    new chat thread doesn't rebuild the graph or leak a new event loop / sqlite
+    connection.
     """
 
     _instances: dict = {}
 
-    def __init__(self, config: ChatbotConfig):
+    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage):
         self.config = config
-        logger.info(f"Initializing shared chatbot engine | model={config.model}")
-
-        github_tools = load_github_tools(config.github_token)
-        self.tools = [calculator, search_document] + github_tools
-        logger.info(f"Loaded {len(self.tools)} total tools: {[t.name for t in self.tools]}")
+        self.tools = tools
+        self.system_prompt = system_prompt
+        logger.info(f"Initializing shared chatbot engine | model={config.model} | tools={[t.name for t in tools]}")
 
         self.llm = get_llm(
             tools=self.tools,
@@ -88,10 +72,11 @@ class _SharedEngine:
         logger.info("Shared chatbot engine initialized successfully")
 
     @classmethod
-    def get(cls, config: ChatbotConfig) -> "_SharedEngine":
-        key = (config.github_token, config.model, config.cerebras_model, config.temperature, config.max_tokens)
+    def get(cls, config: ChatbotConfig, tools: list, system_prompt: SystemMessage) -> "_SharedEngine":
+        tool_key = tuple(sorted(t.name for t in tools))
+        key = (config.github_token, config.model, config.cerebras_model, config.temperature, config.max_tokens, tool_key)
         if key not in cls._instances:
-            cls._instances[key] = cls(config)
+            cls._instances[key] = cls(config, tools, system_prompt)
         return cls._instances[key]
 
     async def _create_checkpointer(self):
@@ -110,7 +95,7 @@ class _SharedEngine:
             include_system=False,
         )
         logger.debug(f"Trimmed to {len(trimmed)} messages before sending to LLM")
-        messages = [SYSTEM_PROMPT] + trimmed
+        messages = [self.system_prompt] + trimmed
         try:
             response = self.llm.invoke(messages)
         except Exception as exc:
@@ -129,10 +114,10 @@ class _SharedEngine:
 
 
 class ChatbotAgent:
-    def __init__(self, config: ChatbotConfig, thread_id: str = "thread_1"):
+    def __init__(self, config: ChatbotConfig, tools: list, system_prompt: SystemMessage, thread_id: str = "thread_1"):
         self.config = config
         self.thread_id = thread_id
-        engine = _SharedEngine.get(config)
+        engine = _SharedEngine.get(config, tools, system_prompt)
         self._engine = engine
         self._loop = engine.loop
         self.graph = engine.graph
@@ -199,8 +184,6 @@ class ChatbotAgent:
             if isinstance(message, HumanMessage):
                 history.append({"role": "user", "content": message.content})
             elif isinstance(message, AIMessage) and message.content:
-                # Skip AIMessages that only carry tool_calls with no visible text,
-                # and skip ToolMessages entirely - they're internal plumbing, not chat turns.
                 history.append({"role": "assistant", "content": message.content})
         logger.debug(f"Retrieved {len(history)} messages from history")
         return history
