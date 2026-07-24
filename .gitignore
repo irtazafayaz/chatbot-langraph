@@ -7,3 +7,4 @@ conversations.db
 conversations.db-shm
 conversations.db-wal
 chroma_db/
+blog_posts/
