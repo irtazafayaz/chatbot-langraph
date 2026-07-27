@@ -45,14 +45,17 @@ if generate_clicked and topic.strip():
         try:
             for update in generate_blog_post(topic.strip()):
                 if "orchestrator" in update:
-                    total_sections = len(update["orchestrator"]["plan"].tasks)
-                    status.write(f"Outline ready - {total_sections} sections planned.")
+                    plan = update["orchestrator"]["plan"]
+                    total_sections = len(plan.tasks)
+                    section_titles = ", ".join(task.title for task in plan.tasks)
+                    status.write(f"**{plan.blog_title}** - {total_sections} sections planned: {section_titles}")
                 elif "worker" in update:
                     sections_done += 1
-                    label = f"Writing section {sections_done}"
-                    if total_sections:
-                        label += f" of {total_sections}"
-                    status.write(f"{label}...")
+                    section_md = update["worker"]["sections"][0]
+                    heading_line = section_md.splitlines()[0] if section_md else ""
+                    section_title = heading_line.lstrip("#").strip() or f"section {sections_done}"
+                    progress = f" ({sections_done} of {total_sections})" if total_sections else ""
+                    status.write(f"Completed: {section_title}{progress}")
                 elif "reducer" in update:
                     final_md = update["reducer"]["final"]
                     filepath = update["reducer"]["filepath"]

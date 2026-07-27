@@ -27,7 +27,10 @@ def apply_shared_styling() -> None:
             background: var(--bg) !important;
             color: var(--ink) !important;
         }
-        .stApp, .stApp p, .stApp span, .stApp label, .stApp li {
+        .stApp, .stApp p, .stApp label, .stApp li {
+            color: var(--ink) !important;
+        }
+        .stApp span:not(pre span) {
             color: var(--ink) !important;
         }
         * { border-radius: 0 !important; }
@@ -228,6 +231,100 @@ def apply_shared_styling() -> None:
             border: var(--border) !important;
             box-shadow: var(--shadow-sm);
             background: var(--surface) !important;
+        }
+
+        /* ---- Sidebar page navigation (st.navigation) ---- */
+        [data-testid="stSidebarNav"] {
+            padding: 1rem 1rem 0.5rem 1rem;
+        }
+        [data-testid="stSidebarNavItems"] {
+            gap: 0.5rem;
+            display: flex;
+            flex-direction: column;
+        }
+        [data-testid="stSidebarNavLink"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            background: var(--surface) !important;
+            padding: 0.55rem 0.8rem !important;
+            font-weight: 700;
+            transition: transform 0.05s, box-shadow 0.05s;
+        }
+        [data-testid="stSidebarNavLink"] span {
+            color: var(--ink) !important;
+        }
+        [data-testid="stSidebarNavLink"]:hover {
+            background: var(--accent) !important;
+        }
+        [data-testid="stSidebarNavLink"][aria-current="page"] {
+            background: var(--accent) !important;
+            box-shadow: none;
+            transform: translate(3px, 3px);
+        }
+        [data-testid="stSidebarNavSeparator"] {
+            border-bottom: var(--border);
+            margin: 0.5rem 1rem 1rem 1rem;
+        }
+
+        /* ---- Text inputs ---- */
+        [data-testid="stTextInputRootElement"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            background: var(--surface) !important;
+            border-radius: 0 !important;
+        }
+        [data-testid="stTextInputRootElement"] [data-baseweb="base-input"] {
+            background: transparent !important;
+        }
+        [data-testid="stTextInputRootElement"] input {
+            color: var(--ink) !important;
+            font-weight: 600;
+            background: transparent !important;
+        }
+
+        /* ---- Buttons outside the sidebar (Generate, Download, etc.) ---- */
+        [data-testid="stBaseButton-primary"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            background: var(--accent) !important;
+            color: var(--ink) !important;
+            font-weight: 700;
+        }
+        [data-testid="stBaseButton-secondary"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            background: var(--surface) !important;
+            color: var(--ink) !important;
+            font-weight: 700;
+        }
+        [data-testid="stBaseButton-primary"]:hover,
+        [data-testid="stBaseButton-secondary"]:hover {
+            background: var(--accent-3) !important;
+        }
+        [data-testid="stBaseButton-primary"]:active,
+        [data-testid="stBaseButton-secondary"]:active {
+            box-shadow: none;
+            transform: translate(3px, 3px);
+        }
+
+        /* ---- Status / expander (st.status) ---- */
+        [data-testid="stExpander"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            background: var(--surface) !important;
+        }
+        [data-testid="stExpanderDetails"] {
+            padding: 0.5rem 1rem 1rem 1rem;
+        }
+
+        /* ---- Code blocks in rendered markdown ---- */
+        [data-testid="stCode"] {
+            border: var(--border) !important;
+            box-shadow: var(--shadow-sm);
+            margin: 0.75rem 0;
+        }
+        [data-testid="stCode"] pre {
+            margin: 0 !important;
         }
         </style>
         """,
